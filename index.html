@@ -1,0 +1,62 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Общажный ларёк</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--fg:var(--tg-theme-text-color,#14213d);--card:var(--tg-theme-secondary-bg-color,#eef2f7);--mut:var(--tg-theme-hint-color,#6b7280);--acc:#ffd23f}
+*{box-sizing:border-box}body{margin:0;padding:12px 12px 90px;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+h1{font-size:26px;margin:4px 0 12px}nav{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px}
+button,input{font:inherit;color:inherit}button{border:0;border-radius:10px;padding:8px 14px;background:var(--card);cursor:pointer;white-space:nowrap}
+.on,.main{background:var(--acc);color:#14213d;font-weight:600}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid var(--card)}
+small{color:var(--mut);display:block}input{width:100%;padding:10px;margin:4px 0;border:1px solid var(--mut);border-radius:10px;background:transparent}
+.bar{position:fixed;left:12px;right:12px;bottom:12px;padding:14px}
+</style></head><body><h1>Общажный ларёк</h1><nav id="nav"></nav><main id="app">Загрузка…</main>
+<script>
+const API='https://script.google.com/macros/s/AKfycbwUl3EtvxWt3M81Dnn9Mg8zULRSja-OZaiGeonnioTmtZGtWKWe_UYDaKwajJkONCE/exec';
+const tg=window.Telegram.WebApp;tg.ready();tg.expand();
+let S={products:[],orders:[],admin:false},cart={},tab='shop',cat='Все';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+async function api(action,data={}){
+ const r=await fetch(API,{method:'POST',body:JSON.stringify({action,initData:tg.initData,...data})});
+ const j=await r.json();if(j.error)throw Error(j.error);return j}
+let busy=false;
+async function run(action,data){
+ if(busy)return false;busy=true;
+ try{S=await api(action,data);return true}catch(e){tg.showAlert(e.message);try{S=await api('load')}catch{}return false}
+ finally{busy=false;render()}}
+const sum=()=>Object.entries(cart).reduce((s,[id,q])=>s+q*(S.products.find(p=>p.id==id)?.price||0),0);
+function render(){
+ for(const id in cart){const p=S.products.find(p=>p.id==id);const q=p&&!p.hidden?Math.min(cart[id],p.stock):0;if(q>0)cart[id]=q;else delete cart[id]}
+ const tabs=[['shop','Витрина'],['cart','Корзина'],['my',S.admin?'Заказы':'Мои заказы']];
+ if(S.admin)tabs.push(['edit','Товары']);
+ $('nav').innerHTML=tabs.map(([k,n])=>`<button class="${tab==k?'on':''}" onclick="tab='${k}';render()">${n}</button>`).join('');
+ let h='';
+ if(tab=='shop'){
+  const list=S.products.filter(p=>!p.hidden);
+  const cats=['Все',...new Set(list.map(p=>p.category))];
+  h='<nav>'+cats.map((c,i)=>`<button class="${c==cat?'on':''}" data-c="${esc(c)}" onclick="cat=this.dataset.c;render()">${esc(c)}</button>`).join('')+'</nav>';
+  h+=list.filter(p=>cat=='Все'||p.category==cat).map(p=>`<div class="row"><div>${esc(p.name)}<small>${p.price} ₽, осталось ${p.stock}</small></div><div>${cart[p.id]?`<button onclick="add('${p.id}',-1)">−</button> ${cart[p.id]} `:''}<button class="main" onclick="add('${p.id}',1)" ${p.stock>(cart[p.id]||0)?'':'disabled style="opacity:.4"'}>+</button></div></div>`).join('')||'<p>Пока пусто</p>';
+  if(sum())h+=`<button class="main bar" onclick="tab='cart';render()">В корзину, ${sum()} ₽</button>`;
+ }
+ if(tab=='cart'){
+  h=Object.entries(cart).map(([id,q])=>{const p=S.products.find(p=>p.id==id);return`<div class="row"><span>${esc(p.name)} × ${q}</span><span>${p.price*q} ₽ <button onclick="add('${id}',-1)">−</button></span></div>`}).join('');
+  h=h?h+`<input id="room" placeholder="Номер комнаты" value="${esc(localStorage.room||'')}"><input id="note" placeholder="Комментарий (нал или перевод)"><button class="main bar" onclick="order()">Заказать на ${sum()} ₽</button>`:'<p>Корзина пуста. Добавьте что-нибудь с витрины.</p>';
+ }
+ if(tab=='my')h=S.orders.map(o=>`<div class="row"><div>№${o.id}, ${o.total} ₽, ${o.status}<small>${esc(o.text)}</small><small>Комната ${esc(o.room)}. ${esc(o.userName)}. ${esc(o.comment)}</small></div>${S.admin&&o.status=='новый'?`<div><button class="main" onclick="run('status',{id:${o.id},status:'выдан'})">Выдан</button> <button onclick="run('status',{id:${o.id},status:'отменён'})">Отменить</button></div>`:''}</div>`).join('')||'<p>Заказов пока нет</p>';
+ if(tab=='edit')h='<button class="main" onclick="form()">Добавить товар</button>'+S.products.map(p=>`<div class="row"><div>${esc(p.name)}${p.hidden?' (скрыт)':''}<small>${esc(p.category)}, ${p.price} ₽, ${p.stock} шт.</small></div><button onclick="form('${p.id}')">Изменить</button></div>`).join('');
+ $('app').innerHTML=h}
+function add(id,d){cart[id]=(cart[id]||0)+d;if(cart[id]<=0)delete cart[id];render()}
+async function order(){
+ const room=$('room').value.trim();if(!room)return tg.showAlert('Укажите номер комнаты');
+ localStorage.room=room;
+ const items=Object.entries(cart).map(([id,qty])=>({id,qty}));
+ if(await run('order',{items,room,comment:$('note').value})){cart={};tab='my';render();tg.showAlert('Заказ принят')}}
+function form(id){
+ const p=S.products.find(p=>p.id==id)||{name:'',category:'Напитки',price:'',stock:'',hidden:false};
+ const f=(k,n,t='text')=>`<label>${n}<input id="f_${k}" type="${t}" value="${esc(p[k])}"></label>`;
+ $('app').innerHTML=f('name','Название')+f('category','Категория')+f('price','Цена, ₽','number')+f('stock','Остаток, шт.','number')+`<label><input id="f_hidden" type="checkbox" style="width:auto" ${p.hidden?'checked':''}> Скрыть с витрины</label><p><button class="main" onclick="save('${id||''}')">Сохранить</button> <button onclick="render()">Назад</button></p>`}
+function save(id){run('save',{product:{id,name:$('f_name').value.trim(),category:$('f_category').value.trim(),price:+$('f_price').value,stock:+$('f_stock').value,hidden:$('f_hidden').checked}})}
+run('load').then(ok=>{if(!ok)$('app').textContent='Не удалось загрузить. Откройте приложение через бота в Telegram.'});
+</script></body></html>
